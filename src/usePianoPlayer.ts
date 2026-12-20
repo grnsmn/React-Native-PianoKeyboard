@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AudioContext } from 'react-native-audio-api';
 
 import { noteToMidi } from './notes';
-import { createPianoSynth, type PianoSynth, type Voice } from './synth';
+import {
+	createPianoSampler,
+	loadPianoSamples,
+	type PianoSampleSources,
+	type PianoSamples,
+} from './sampler';
+import { createPianoSynth } from './synth';
 import { ensureWebAudioListener } from './webAudioCompat';
 
 // The audio library has native code and is missing in Expo Go, where importing
@@ -32,7 +38,28 @@ export type PianoPlayerOptions = {
 	 * closes it when the component unmounts; a context passed in is never closed.
 	 */
 	context?: AudioContext;
+	/**
+	 * Recordings to play instead of the built-in synth (see PianoSampleSources).
+	 * They load on mount; until they are ready, and if none loads, the synth plays.
+	 */
+	samples?: PianoSampleSources;
 };
+
+/** What makes the sound: the synth or the sampler, both with this interface. */
+type Instrument = {
+	play(midi: number, time: number, duration?: number, velocity?: number): unknown;
+	release(voice: unknown): void;
+	cut(voice: unknown): void;
+};
+
+/** A sounding note and the instrument that plays it, which also ends it. */
+type Sounding = { readonly voice: unknown; readonly instrument: Instrument };
+
+/** Outcome of loading one set of sources */
+type SampleResult = { readonly sources: PianoSampleSources } & (
+	| { readonly status: 'ready'; readonly samples: PianoSamples }
+	| { readonly status: 'error'; readonly error: unknown }
+);
 
 export type SequenceOptions = {
 	/** Start from this note of the sequence (default 0) */
@@ -47,24 +74,54 @@ export type SequenceOptions = {
 	onEnd?: () => void;
 };
 
-type Scheduled = { readonly voice: Voice };
-
 /**
  * Plays notes: held ones (noteOn/noteOff, for keys pressed by the user),
  * one-shot ones (playNote) and timed sequences (playSequence). Every note is
  * scheduled on the audio clock; `activeIndex` follows the same clock.
  */
-export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
+export function usePianoPlayer({ context, samples }: PianoPlayerOptions = {}) {
 	const ownCtx = useRef<AudioContext | null>(null);
-	const synthRef = useRef<{ ctx: AudioContext; synth: PianoSynth } | null>(
-		null,
-	);
-	const held = useRef(new Map<number, Voice>());
-	const scheduled = useRef<Scheduled[]>([]);
+	const instrumentRef = useRef<{
+		ctx: AudioContext;
+		samples: PianoSamples | null;
+		instrument: Instrument;
+	} | null>(null);
+	const held = useRef(new Map<number, Sounding>());
+	const scheduled = useRef<Sounding[]>([]);
+	const [sampleResult, setSampleResult] = useState<SampleResult | null>(null);
+	// A result for other sources is stale: the current ones are still loading
+	const result = sampleResult?.sources === samples ? sampleResult : null;
+	const loadable = samples != null && audioApi != null;
+	const samplesStatus = result?.status ?? (loadable ? 'loading' : 'none');
+	const loaded = result?.status === 'ready' ? result.samples : null;
 	const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 	const [playing, setPlaying] = useState(false);
 	/** Index of the sounding note of the sequence, -1 when none */
 	const [activeIndex, setActiveIndex] = useState(-1);
+
+	useEffect(() => {
+		if (!samples || !audioApi) return;
+		const decode = audioApi.decodeAudioData;
+		let current = true;
+		// Decoding on the web goes through an audio context, which needs the listener fix
+		ensureWebAudioListener();
+		loadPianoSamples(samples, input => decode(input)).then(
+			loadedSamples => {
+				if (current)
+					setSampleResult({
+						sources: samples,
+						status: 'ready',
+						samples: loadedSamples,
+					});
+			},
+			(error: unknown) => {
+				if (current) setSampleResult({ sources: samples, status: 'error', error });
+			},
+		);
+		return () => {
+			current = false;
+		};
+	}, [samples]);
 
 	// The context is created on the first note: browsers only allow audio after a gesture.
 	const audio = useCallback(() => {
@@ -72,14 +129,21 @@ export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
 		ensureWebAudioListener();
 		const ctx =
 			context ?? (ownCtx.current ??= new audioApi!.AudioContext());
-		if (synthRef.current?.ctx !== ctx)
-			synthRef.current = { ctx, synth: createPianoSynth(ctx) };
+		const last = instrumentRef.current;
+		if (last?.ctx !== ctx || last.samples !== loaded)
+			instrumentRef.current = {
+				ctx,
+				samples: loaded,
+				instrument: loaded
+					? createPianoSampler(ctx, loaded)
+					: createPianoSynth(ctx),
+			};
 		// Firefox keeps a context suspended when it was created outside a gesture it
 		// accepts (e.g. on pointer down): resume it on every note the user plays.
 		// It must run synchronously inside the gesture.
 		if (ctx.state === 'suspended') void ctx.resume();
-		return synthRef.current;
-	}, [context]);
+		return instrumentRef.current;
+	}, [context, loaded]);
 
 	const clearTimer = () => {
 		if (timer.current) clearInterval(timer.current);
@@ -88,8 +152,7 @@ export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
 
 	const stop = useCallback(() => {
 		clearTimer();
-		const synth = synthRef.current?.synth;
-		if (synth) for (const s of scheduled.current) synth.cut(s.voice);
+		for (const s of scheduled.current) s.instrument.cut(s.voice);
 		scheduled.current = [];
 		setPlaying(false);
 		setActiveIndex(-1);
@@ -102,20 +165,20 @@ export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
 			const a = audio();
 			if (midi == null || !a) return;
 			const previous = held.current.get(midi);
-			if (previous) a.synth.cut(previous);
-			held.current.set(
-				midi,
-				a.synth.play(midi, a.ctx.currentTime, undefined, velocity),
-			);
+			if (previous) previous.instrument.cut(previous.voice);
+			held.current.set(midi, {
+				voice: a.instrument.play(midi, a.ctx.currentTime, undefined, velocity),
+				instrument: a.instrument,
+			});
 		},
 		[audio],
 	);
 
 	const noteOff = useCallback((note: string) => {
 		const midi = noteToMidi(note);
-		const voice = midi == null ? undefined : held.current.get(midi);
-		if (midi == null || !voice) return;
-		synthRef.current?.synth.release(voice);
+		const sounding = midi == null ? undefined : held.current.get(midi);
+		if (midi == null || !sounding) return;
+		sounding.instrument.release(sounding.voice);
 		held.current.delete(midi);
 	}, []);
 
@@ -131,7 +194,7 @@ export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
 			const midi = noteToMidi(note);
 			const a = audio();
 			if (midi == null || !a) return;
-			a.synth.play(midi, a.ctx.currentTime, duration, velocity);
+			a.instrument.play(midi, a.ctx.currentTime, duration, velocity);
 		},
 		[audio],
 	);
@@ -159,12 +222,13 @@ export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
 			// `start` is when note 0 would sound, so a resumed sequence keeps its numbering
 			const start = a.ctx.currentTime + LEAD_IN_S - first * stepSeconds;
 			scheduled.current = midis.slice(first).map((midi, i) => ({
-				voice: a.synth.play(
+				voice: a.instrument.play(
 					midi as number,
 					start + (first + i) * stepSeconds,
 					stepSeconds * noteLength,
 					velocity,
 				),
+				instrument: a.instrument,
 			}));
 			const end = start + notes.length * stepSeconds;
 			let shown = -1;
@@ -197,7 +261,7 @@ export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
 			// instead of playing into a closed context; closing twice would throw.
 			const ctx = ownCtx.current;
 			ownCtx.current = null;
-			synthRef.current = null;
+			instrumentRef.current = null;
 			held.current.clear();
 			if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
 		},
@@ -206,6 +270,12 @@ export function usePianoPlayer({ context }: PianoPlayerOptions = {}) {
 
 	return {
 		available: pianoHasSound || context != null,
+		/** Whether the recordings play ('sampler') or the built-in synth does */
+		instrument: loaded ? ('sampler' as const) : ('synth' as const),
+		/** Loading of `samples`: 'none' when there are none to load */
+		samplesStatus,
+		/** Why no recording could load, when samplesStatus is 'error' */
+		samplesError: result?.status === 'error' ? result.error : null,
 		playing,
 		activeIndex,
 		noteOn,

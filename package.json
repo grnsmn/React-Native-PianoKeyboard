@@ -4,6 +4,24 @@
   "description": "Piano keyboard for React Native and the web, with notes scheduled on the audio clock",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./grand-piano": {
+      "types": "./dist/grand-piano.d.ts",
+      "default": "./dist/grand-piano.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "grand-piano": [
+        "dist/grand-piano.d.ts"
+      ]
+    }
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/grnsmn/React-Native-PianoKeyboard.git"
@@ -14,6 +32,7 @@
   "homepage": "https://github.com/grnsmn/React-Native-PianoKeyboard#readme",
   "files": [
     "dist",
+    "samples",
     "README.md",
     "CHANGELOG.md"
   ],

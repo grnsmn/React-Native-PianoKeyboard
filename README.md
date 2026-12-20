@@ -69,7 +69,32 @@ Draws the keys and reports presses; it makes no sound by itself.
 
 Every key is an accessible button with its label and selected state.
 
-## `usePianoPlayer({ context? })`
+## Grand piano
+
+By default the player uses a small built-in synthesizer. For a real piano, pass
+the bundled recordings:
+
+```tsx
+import { usePianoPlayer } from 'react-native-piano-keyboard';
+import { GRAND_PIANO } from 'react-native-piano-keyboard/grand-piano';
+
+const player = usePianoPlayer({ samples: GRAND_PIANO });
+```
+
+- The recordings load on mount; the synthesizer plays until they are ready, and
+  if none can load.
+- Only apps that import `react-native-piano-keyboard/grand-piano` bundle the
+  files (about 1.2 MB of MP3, A1 to C5).
+- They are the *Salamander Grand Piano* by Alexander Holm, under
+  [CC BY 3.0](http://creativecommons.org/licenses/by/3.0/): **an app that ships
+  them must credit the author**. `GRAND_PIANO_CREDIT` holds a credit line you
+  can show, e.g. in an about screen. Details in `samples/grand-piano/README.md`.
+- To use other recordings, pass your own `samples`: note names mapped to an
+  asset (`require('./C4.mp3')`), a URL or encoded bytes. One every few semitones
+  is enough: each note plays the closest recording, repitched. Pass the same
+  object on every render (e.g. a module constant): a new one reloads.
+
+## `usePianoPlayer({ context?, samples? })`
 
 | Returns | |
 | --- | --- |
@@ -79,19 +104,23 @@ Every key is an accessible button with its label and selected state.
 | `stop()` | Stops a sequence |
 | `playing`, `activeIndex` | Whether a sequence plays, and which note sounds now (following the audio clock) |
 | `available` | False when `react-native-audio-api` is missing |
+| `instrument` | `'sampler'` once the `samples` play, `'synth'` otherwise |
+| `samplesStatus`, `samplesError` | `'none'`, `'loading'`, `'ready'` or `'error'`, and why none loaded |
 
 - `context`: pass an `AudioContext` your app already uses (e.g. for a
   metronome) to share one clock. Without it the player creates one on the first
   note and closes it on unmount; a context passed in is never closed.
 - The context is resumed on every note the user plays, as browsers (Firefox in
   particular) require.
-- The tone is a small built-in synthesizer for now; piano samples are planned.
+- `samples`: recordings to play instead of the synthesizer (see [Grand piano](#grand-piano)).
 
 ## Helpers
 
 - `noteToMidi`, `midiToNote`, `isBlackKey`, `midiToFrequency`: note maths.
 - `layoutKeyboard(startMidi, endMidi, whiteKeyWidth)`: key positions, to draw your own keyboard.
 - `createPianoSynth(context)`: the synthesizer on its own.
+- `loadPianoSamples(sources, decode)`, `createPianoSampler(context, samples)`,
+  `nearestSample`: the sampler on its own.
 - `useComputerKeyboard`: the web computer-key mapping on its own.
 - `ensureWebAudioListener()`: on Firefox, `react-native-audio-api` 1.0.2 fails to
   create an `AudioContext` because of missing `AudioListener` parameters. The
@@ -135,4 +164,5 @@ npm run build    # TypeScript to dist/
 
 ## License
 
-MIT
+MIT. The grand piano recordings in `samples/grand-piano/` are CC BY 3.0
+(Alexander Holm), see above.
