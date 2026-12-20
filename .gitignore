@@ -37,3 +37,8 @@ yarn-error.*
 # android build files
 /android
 /ios
+
+# Example app
+example/node_modules/
+example/.expo/
+example/dist/
