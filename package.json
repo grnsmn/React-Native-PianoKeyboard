@@ -1,6 +1,6 @@
 {
   "name": "react-native-piano-keyboard",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Piano keyboard for React Native and the web, with notes scheduled on the audio clock",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
