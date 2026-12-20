@@ -1,6 +1,25 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.1.0
+
+### Added
+
+- Grand piano: `react-native-piano-keyboard/grand-piano` exports `GRAND_PIANO`,
+  the Salamander Grand Piano recordings (Alexander Holm, CC BY 3.0, credit
+  required) from A1 to C5, and `GRAND_PIANO_CREDIT`. Apps that do not import it
+  do not bundle the files.
+- `usePianoPlayer({ samples })` plays recordings instead of the synthesizer,
+  repitching the closest one for each note; the synthesizer plays while they
+  load. It returns `instrument`, `samplesStatus` and `samplesError`.
+- `loadPianoSamples`, `createPianoSampler`, `nearestSample`.
+
+### Changed
+
+- `package.json` now has an `exports` map (`.`, `./grand-piano`,
+  `./package.json`): deep imports such as `react-native-piano-keyboard/dist/...`,
+  never documented, no longer resolve.
+
+## 2.0.0
 
 A rewrite, and a breaking release: see "Migrating from 1.x" in the README.
 
